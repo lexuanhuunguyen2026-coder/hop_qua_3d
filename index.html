@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Dual-Hand Studio — Gift & Sculpture</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: #060913;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: #eaf2ff;
+      user-select: none;
+    }
+    #stage { position: relative; width: 100%; height: 100%; }
+    #cam-video {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      opacity: 0.28;
+      filter: saturate(1.15) contrast(1.06);
+      z-index: 1;
+    }
+    #gl-canvas {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      z-index: 2;
+    }
+    #skeleton-canvas {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      z-index: 3;
+      pointer-events: none;
+    }
+    .hud-top-left {
+      position: fixed; top: 14px; left: 14px; z-index: 10;
+      background: rgba(9, 14, 28, 0.72);
+      border: 1px solid rgba(110, 185, 255, 0.28);
+      backdrop-filter: blur(10px);
+      border-radius: 14px;
+      padding: 12px 15px;
+      max-width: 340px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    .title {
+      font-size: 13px; font-weight: 700; letter-spacing: 0.6px;
+      color: #67d4ff; text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .status-line {
+      font-size: 12.5px; line-height: 1.45; color: #dbeafe;
+      margin-bottom: 4px;
+    }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 11px; font-weight: 600;
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc; border: 1px solid rgba(125, 211, 252, 0.35);
+      margin-top: 4px;
+    }
+    .hud-top-right {
+      position: fixed; top: 14px; right: 14px; z-index: 10;
+      background: rgba(9, 14, 28, 0.72);
+      border: 1px solid rgba(110, 185, 255, 0.28);
+      backdrop-filter: blur(10px);
+      border-radius: 14px;
+      padding: 12px 15px;
+      max-width: 320px;
+      font-size: 12px; line-height: 1.5; color: #cbd5e1;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    .hud-top-right h3 {
+      font-size: 12.5px; color: #f8fafc; margin-bottom: 6px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.2); padding-bottom: 4px;
+    }
+    .hud-top-right b { color: #7dd3fc; }
+    .hud-bottom {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      z-index: 10;
+      display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
+      background: rgba(9, 14, 28, 0.78);
+      border: 1px solid rgba(110, 185, 255, 0.28);
+      backdrop-filter: blur(10px);
+      padding: 8px 12px; border-radius: 999px;
+    }
+    button {
+      background: rgba(30, 41, 59, 0.9);
+      color: #f1f5f9;
+      border: 1px solid rgba(125, 211, 252, 0.3);
+      padding: 7px 14px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    button:hover { background: rgba(56, 189, 248, 0.25); border-color: #7dd3fc; }
+    button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  </style>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <div id="stage">
+    <video id="cam-video" playsinline muted></video>
+    <canvas id="gl-canvas"></canvas>
+    <canvas id="skeleton-canvas"></canvas>
+  </div>
+
+  <div class="hud-top-left">
+    <div class="title">Dual-Hand 3D Studio</div>
+    <div class="status-line" id="status-mode">Chế độ hiện tại: <b>Hộp quà 3D</b></div>
+    <div class="status-line" id="status-hands">Camera: Đang khởi tạo...</div>
+    <div class="badge" id="status-gesture">Sẵn sàng nhận 2 tay</div>
+  </div>
+
+  <div class="hud-top-right">
+    <h3>Điều khiển 2 tay</h3>
+    <div>• <b>1 ngón trỏ:</b> Hiện <b>Hộp quà 3D</b> — đưa đầu ngón "bu vào" chạm &amp; nhấc nắp/ruy băng.</div>
+    <div>• <b>Tụ 2 ngón (trỏ + giữa):</b> Biến thành <b>Khối điêu khắc 3D</b> đa tầng phát sáng.</div>
+    <div>• <b>Tay kia (hoặc chụm kéo):</b> Xoay 3D (xòe di chuyển), phóng to/thu nhỏ (chụm ngón hoặc đổi khoảng cách 2 tay).</div>
+  </div>
+
+  <div class="hud-bottom">
+    <button id="btn-gift" class="active">1 Ngón: Hộp Quà</button>
+    <button id="btn-sculpture">2 Ngón: Điêu Khắc 3D</button>
+    <button id="btn-reset">Đặt Lại Góc Nhìn (R)</button>
+    <button id="btn-cam">Bật/Tắt Camera</button>
+  </div>
+
+  <script>
+    // ================== 1. THREE.JS SCENE SETUP ==================
+    const glCanvas = document.getElementById('gl-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.2;
+
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 1.1, 6.2);
+
+    // Ánh sáng
+    const ambientLight = new THREE.AmbientLight(0xbbe6ff, 0.9);
+    scene.add(ambientLight);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    keyLight.position.set(4, 7, 6);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.PointLight(0x38bdf8, 4.5, 16);
+    rimLight.position.set(-4, 2, 3);
+    scene.add(rimLight);
+
+    const warmLight = new THREE.PointLight(0xf472b6, 3.5, 16);
+    warmLight.position.set(4, -1, 3);
+    scene.add(warmLight);
+
+    // Nhóm chính chứa mô hình (xoay / pan / scale mượt)
+    const rootGroup = new THREE.Group();
+    scene.add(rootGroup);
+
+    // Lưới không gian tham chiếu nhẹ
+    const gridHelper = new THREE.GridHelper(8, 16, 0x38bdf8, 0x1e293b);
+    gridHelper.position.y = -1.65;
+    gridHelper.material.transparent = true;
+    gridHelper.material.opacity = 0.35;
+    rootGroup.add(gridHelper);
+
+    // ================== 2. MÔ HÌNH 1: HỘP QUÀ 3D ==================
+    const giftGroup = new THREE.Group();
+    rootGroup.add(giftGroup);
+
+    const boxBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      metalness: 0.25,
+      roughness: 0.25,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.25
+    });
+    const ribbonMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      metalness: 0.65,
+      roughness: 0.2,
+      emissive: 0xa16207,
+      emissiveIntensity: 0.2
+    });
+
+    const boxBase = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.45, 1.7), boxBodyMat);
+    boxBase.position.y = -0.25;
+    giftGroup.add(boxBase);
+
+    // Ruy băng thân hộp
+    const ribbonX = new THREE.Mesh(new THREE.BoxGeometry(1.74, 1.47, 0.28), ribbonMat);
+    ribbonX.position.y = -0.25;
+    const ribbonZ = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.47, 1.74), ribbonMat);
+    ribbonZ.position.y = -0.25;
+    giftGroup.add(ribbonX, ribbonZ);
+
+    // Nắp hộp có thể nhấc mở khi đưa ngón trỏ chạm vào
+    const lidGroup = new THREE.Group();
+    lidGroup.position.set(0, 0.58, 0);
+    giftGroup.add(lidGroup);
+
+    const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.34, 1.86), boxBodyMat);
+    const lidRibX = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.36, 0.3), ribbonMat);
+    const lidRibZ = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.36, 1.9), ribbonMat);
+
+    const bowLeft = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 12, 24), ribbonMat);
+    bowLeft.position.set(-0.32, 0.32, 0);
+    bowLeft.rotation.y = Math.PI / 4;
+
+    const bowRight = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 12, 24), ribbonMat);
+    bowRight.position.set(0.32, 0.32, 0);
+    bowRight.rotation.y = -Math.PI / 4;
+
+    const bowKnot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 16), ribbonMat);
+    bowKnot.position.set(0, 0.26, 0);
+
+    lidGroup.add(lidMesh, lidRibX, lidRibZ, bowLeft, bowRight, bowKnot);
+
+    // Lõi ánh sáng bên trong hộp quà
+    const giftCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 1),
+      new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 1.4,
+        wireframe: true
+      })
+    );
+    giftCore.position.y = -0.2;
+    giftGroup.add(giftCore);
+
+    // ================== 3. MÔ HÌNH 2: KHỐI ĐIÊU KHẮC 3D (KHI TỤ 2 NGÓN) ==================
+    const sculptureGroup = new THREE.Group();
+    sculptureGroup.visible = false;
+    rootGroup.add(sculptureGroup);
+
+    const coreCrystal = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.95, 1),
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x2563eb,
+        emissiveIntensity: 0.75,
+        metalness: 0.7,
+        roughness: 0.15,
+        flatShading: true
+      })
+    );
+    sculptureGroup.add(coreCrystal);
+
+    const outerCage = new THREE.Mesh(
+      new THREE.TorusKnotGeometry(1.15, 0.09, 140, 20, 2, 3),
+      new THREE.MeshStandardMaterial({
+        color: 0xf472b6,
+        emissive: 0xdb2777,
+        emissiveIntensity: 0.65,
+        metalness: 0.8,
+        roughness: 0.2
+      })
+    );
+    sculptureGroup.add(outerCage);
+
+    const orbitRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.65, 0.03, 16, 100),
+      new THREE.MeshStandardMaterial({
+        color: 0x67e8f9,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 1.1
+      })
+    );
+    orbitRing.rotation.x = Math.PI / 3;
+    sculptureGroup.add(orbitRing);
+
+    // ================== 4. HẠT ÁNH SÁNG & CON TRỎ NGÓN TAY 3D ==================
+    const PARTICLE_COUNT = 260;
+    const pPositions = new Float32Array(PARTICLE_COUNT * 3);
+    const pBase = new Float32Array(PARTICLE_COUNT * 3);
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const r = 1.4 + Math.random() * 2.2;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const x = r * Math.sin(phi) * Math.cos(theta);
+      const y = r * Math.cos(phi);
+      const z = r * Math.sin(phi) * Math.sin(theta);
+      pPositions[i * 3] = pBase[i * 3] = x;
+      pPositions[i * 3 + 1] = pBase[i * 3 + 1] = y;
+      pPositions[i * 3 + 2] = pBase[i * 3 + 2] = z;
+    }
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
+    const pMat = new THREE.PointsMaterial({
+      color: 0x7dd3fc,
+      size: 0.065,
+      transparent: true,
+      opacity: 0.85
+    });
+    const particles = new THREE.Points(pGeo, pMat);
+    rootGroup.add(particles);
+
+    // Quả cầu sáng mô phỏng đầu ngón tay đang "bu vào" vật thể
+    const fingerProbe = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 20, 20),
+      new THREE.MeshBasicMaterial({ color: 0xfde047 })
+    );
+    fingerProbe.visible = false;
+    scene.add(fingerProbe);
+
+    // ================== 5. TRẠNG THÁI & ĐIỀU KHIỂN ==================
+    let currentMode = 'gift'; // 'gift' | 'sculpture'
+    let targetScale = 1.0;
+    let targetRotX = 0.22;
+    let targetRotY = -0.35;
+    let targetPanX = 0;
+    let targetPanY = 0;
+    let lidOpenAmount = 0;
+    let burstEnergy = 0;
+
+    const statusModeEl = document.getElementById('status-mode');
+    const statusHandsEl = document.getElementById('status-hands');
+    const statusGestureEl = document.getElementById('status-gesture');
+    const btnGift = document.getElementById('btn-gift');
+    const btnSculpture = document.getElementById('btn-sculpture');
+    const btnReset = document.getElementById('btn-reset');
+    const btnCam = document.getElementById('btn-cam');
+
+    function setMode(mode) {
+      currentMode = mode;
+      giftGroup.visible = mode === 'gift';
+      sculptureGroup.visible = mode === 'sculpture';
+      btnGift.classList.toggle('active', mode === 'gift');
+      btnSculpture.classList.toggle('active', mode === 'sculpture');
+      burstEnergy = 1.0;
+      statusModeEl.innerHTML = mode === 'gift'
+        ? 'Chế độ hiện tại: <b>Hộp quà 3D</b> (1 ngón trỏ)'
+        : 'Chế độ hiện tại: <b>Khối điêu khắc 3D</b> (Tụ 2 ngón)';
+    }
+
+    btnGift.addEventListener('click', () => setMode('gift'));
+    btnSculpture.addEventListener('click', () => setMode('sculpture'));
+    btnReset.addEventListener('click', () => {
+      targetScale = 1.0;
+      targetRotX = 0.22;
+      targetRotY = -0.35;
+      targetPanX = 0;
+      targetPanY = 0;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === '1') setMode('gift');
+      if (e.key === '2') setMode('sculpture');
+      if (e.key === 'r' || e.key === 'R') btnReset.click();
+    });
+
+    // Chuột / con lăn dự phòng
+    let isDragging = false;
+    let prevMouse = { x: 0, y: 0 };
+    glCanvas.addEventListener('mousedown', (e) => {
+      isDragging = true;
+      prevMouse = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('mouseup', () => { isDragging = false; });
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      const dx = (e.clientX - prevMouse.x) * 0.008;
+      const dy = (e.clientY - prevMouse.y) * 0.008;
+      targetRotY += dx;
+      targetRotX = Math.max(-1.2, Math.min(1.2, targetRotX + dy));
+      prevMouse = { x: e.clientX, y: e.clientY };
+    });
+    glCanvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      targetScale = Math.max(0.45, Math.min(2.4, targetScale - e.deltaY * 0.001));
+    }, { passive: false });
+
+    // ================== 6. MEDIAPIPE HANDS (2 TAY) ==================
+    const videoEl = document.getElementById('cam-video');
+    const skelCanvas = document.getElementById('skeleton-canvas');
+    const skelCtx = skelCanvas.getContext('2d');
+    skelCanvas.width = window.innerWidth;
+    skelCanvas.height = window.innerHeight;
+
+    function dist(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function countExtendedFingers(lm) {
+      let count = 0;
+      // Ngón trỏ (8), giữa (12), áp út (16), út (20) so với khớp PIP (6, 10, 14, 18)
+      const tips = [8, 12, 16, 20];
+      const pips = [6, 10, 14, 18];
+      for (let i = 0; i < 4; i++) {
+        if (lm[tips[i]].y < lm[pips[i]].y - 0.02) count++;
+      }
+      // Ngón cái (4 so với 3 theo khoảng cách cổ tay 0)
+      if (dist(lm[4], lm[0]) > dist(lm[3], lm[0]) * 1.12) count++;
+      return count;
+    }
+
+    let prevTwoHandDist = null;
+    let prevHandCenter = null;
+
+    function onResults(results) {
+      skelCtx.clearRect(0, 0, skelCanvas.width, skelCanvas.height);
+      const handsList = results.multiHandLandmarks || [];
+      fingerProbe.visible = false;
+
+      if (handsList.length === 0) {
+        statusHandsEl.textContent = 'Camera: Không thấy bàn tay — đưa 1 hoặc 2 tay vào khung';
+        prevTwoHandDist = null;
+        prevHandCenter = null;
+        return;
+      }
+
+      statusHandsEl.textContent = `Camera: Đang nhận diện ${handsList.length} bàn tay`;
+
+      // Vẽ khung xương tay lên canvas
+      for (const lm of handsList) {
+        skelCtx.fillStyle = '#38bdf8';
+        for (const pt of lm) {
+          const x = (1 - pt.x) * skelCanvas.width;
+          const y = pt.y * skelCanvas.height;
+          skelCtx.beginPath();
+          skelCtx.arc(x, y, 4, 0, Math.PI * 2);
+          skelCtx.fill();
+        }
+      }
+
+      // Phân tích tay chính (tay đầu tiên) cho chế độ 1 ngón / 2 ngón / xoay / pan
+      const mainLm = handsList[0];
+      const extCount = countExtendedFingers(mainLm);
+      const indexTip = mainLm[8];
+      const middleTip = mainLm[12];
+      const thumbTip = mainLm[4];
+      const pinchDist = dist(thumbTip, indexTip);
+      const twoFingerGap = dist(indexTip, middleTip);
+
+      // Quy đổi vị trí đầu ngón trỏ sang không gian 3D để "bu vào" hộp quà
+      const probeX = ((1 - indexTip.x) - 0.5) * 6.5;
+      const probeY = (0.5 - indexTip.y) * 4.5 + 0.6;
+      const probeZ = 1.1 - pinchDist * 2.5;
+      fingerProbe.position.set(probeX, probeY, probeZ);
+      fingerProbe.visible = true;
+
+      // Chụm ngón cái + trỏ kéo phóng to/thu nhỏ
+      if (pinchDist < 0.055) {
+        targetScale = Math.max(0.5, Math.min(2.3, targetScale + (0.045 - pinchDist) * 1.4));
+        statusGestureEl.textContent = 'Chụm ngón: Phóng to / thu nhỏ 3D';
+      }
+
+      // Kiểm tra 1 ngón trỏ -> Hộp quà & tương tác chạm
+      if (extCount === 1) {
+        if (currentMode !== 'gift') setMode('gift');
+        const touchDist = Math.hypot(probeX - rootGroup.position.x, probeY - (rootGroup.position.y + 0.3));
+        if (touchDist < 1.65) {
+          lidOpenAmount = Math.min(1.0, lidOpenAmount + 0.14);
+          burstEnergy = Math.max(burstEnergy, 0.65);
+          statusGestureEl.textContent = '1 ngón bu vào hộp quà: Đang mở nắp & phát sáng!';
+        } else {
+          lidOpenAmount = Math.max(0, lidOpenAmount - 0.05);
+          statusGestureEl.textContent = '1 ngón trỏ: Đưa đầu ngón chạm vào hộp quà';
+        }
+      }
+      // Tụ lại 2 ngón -> Biến thành Khối điêu khắc 3D
+      else if (extCount === 2 && twoFingerGap < 0.085) {
+        if (currentMode !== 'sculpture') setMode('sculpture');
+        statusGestureEl.textContent = 'Tụ 2 ngón: Khối điêu khắc 3D kích hoạt!';
+      }
+      // Xòe bàn tay -> Xoay & di chuyển khung 3D
+      else if (extCount >= 4) {
+        const cx = (1 - mainLm[9].x) - 0.5;
+        const cy = mainLm[9].y - 0.5;
+        if (prevHandCenter) {
+          targetRotY += (cx - prevHandCenter.x) * 4.2;
+          targetRotX = Math.max(-1.1, Math.min(1.1, targetRotX + (cy - prevHandCenter.y) * 3.0));
+          targetPanX = Math.max(-2.2, Math.min(2.2, targetPanX + (cx - prevHandCenter.x) * 3.5));
+          targetPanY = Math.max(-1.6, Math.min(1.6, targetPanY - (cy - prevHandCenter.y) * 2.8));
+        }
+        prevHandCenter = { x: cx, y: cy };
+        statusGestureEl.textContent = 'Xòe tay: Xoay & di chuyển mô hình 3D';
+      } else {
+        prevHandCenter = null;
+      }
+
+      // Nếu có đủ 2 tay: khoảng cách 2 tay điều khiển phóng to / thu nhỏ mượt
+      if (handsList.length >= 2) {
+        const h1 = handsList[0][9];
+        const h2 = handsList[1][9];
+        const pairDist = dist(h1, h2);
+        if (prevTwoHandDist !== null) {
+          const deltaScale = (pairDist - prevTwoHandDist) * 3.8;
+          targetScale = Math.max(0.45, Math.min(2.4, targetScale + deltaScale));
+        }
+        prevTwoHandDist = pairDist;
+        statusGestureEl.textContent = '2 tay: Kéo xa/gần để phóng to & thu nhỏ';
+      } else {
+        prevTwoHandDist = null;
+      }
+    }
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.6
+    });
+    hands.onResults(onResults);
+
+    let cameraInstance = null;
+    let cameraRunning = false;
+
+    async function startCamera() {
+      try {
+        cameraInstance = new Camera(videoEl, {
+          onFrame: async () => {
+            if (cameraRunning) {
+              await hands.send({ image: videoEl });
+            }
+          },
+          width: 1280,
+          height: 720
+        });
+        await cameraInstance.start();
+        cameraRunning = true;
+        videoEl.style.opacity = '0.28';
+        statusHandsEl.textContent = 'Camera: Đã bật — sẵn sàng nhận 2 tay';
+      } catch (err) {
+        statusHandsEl.textContent = 'Camera: Không mở được (hãy cấp quyền camera hoặc dùng chuột)';
+      }
+    }
+
+    btnCam.addEventListener('click', () => {
+      if (cameraRunning && videoEl.srcObject) {
+        videoEl.srcObject.getTracks().forEach((t) => t.stop());
+        cameraRunning = false;
+        videoEl.style.opacity = '0';
+        skelCtx.clearRect(0, 0, skelCanvas.width, skelCanvas.height);
+        statusHandsEl.textContent = 'Camera: Đã tắt';
+      } else {
+        startCamera();
+      }
+    });
+
+    startCamera();
+
+    // ================== 7. VÒNG LẶP RENDER 3D ==================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      // Nội suy mượt scale, xoay, pan
+      const curScale = rootGroup.scale.x + (targetScale - rootGroup.scale.x) * 0.12;
+      rootGroup.scale.setScalar(curScale);
+      rootGroup.rotation.x += (targetRotX - rootGroup.rotation.x) * 0.12;
+      rootGroup.rotation.y += (targetRotY - rootGroup.rotation.y) * 0.12;
+      rootGroup.position.x += (targetPanX - rootGroup.position.x) * 0.12;
+      rootGroup.position.y += (targetPanY - rootGroup.position.y) * 0.12;
+
+      // Nhấc nắp hộp quà khi chạm bằng ngón trỏ
+      lidGroup.position.y = 0.58 + lidOpenAmount * 0.85;
+      lidGroup.rotation.z = -lidOpenAmount * 0.55;
+      giftCore.rotation.y = t * 2.2;
+      giftCore.rotation.x = t * 1.4;
+      giftCore.scale.setScalar(1 + lidOpenAmount * 0.45);
+
+      // Chuyển động khối điêu khắc 3D
+      coreCrystal.rotation.y = t * 1.2;
+      coreCrystal.rotation.x = t * 0.7;
+      outerCage.rotation.z = -t * 0.9;
+      outerCage.rotation.y = t * 0.6;
+      orbitRing.rotation.z = t * 1.5;
+
+      // Hiệu ứng hạt ánh sáng bung nở
+      burstEnergy = Math.max(0, burstEnergy - 0.025);
+      const posAttr = pGeo.getAttribute('position');
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const bx = pBase[i * 3];
+        const by = pBase[i * 3 + 1];
+        const bz = pBase[i * 3 + 2];
+        const expand = 1 + burstEnergy * 0.55 + Math.sin(t * 2 + i) * 0.05;
+        posAttr.array[i * 3] = bx * expand;
+        posAttr.array[i * 3 + 1] = by * expand;
+        posAttr.array[i * 3 + 2] = bz * expand;
+      }
+      posAttr.needsUpdate = true;
+      particles.rotation.y = t * 0.25;
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      skelCanvas.width = window.innerWidth;
+      skelCanvas.height = window.innerHeight;
+    });
+
+    animate();
+  </script>
+</body>
+</html>
